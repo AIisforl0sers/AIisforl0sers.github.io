@@ -1,0 +1,2212 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>2D Water Physics Engine - Phase 2: Liquid Shader</title>
+    <!-- Load Tailwind CSS for sleek UI styling -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #090d16;
+            color: #e2e8f0;
+            overflow: hidden; /* Prevent scrolling on mobile/desktop */
+            user-select: none;
+            -webkit-user-select: none;
+        }
+        .font-mono {
+            font-family: 'JetBrains Mono', monospace;
+        }
+        /* Custom range slider styling */
+        input[type=range] {
+            -webkit-appearance: none;
+            background: transparent;
+        }
+        input[type=range]::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            height: 16px;
+            width: 16px;
+            border-radius: 50%;
+            background: #38bdf8;
+            cursor: pointer;
+            margin-top: -6px;
+            box-shadow: 0 0 10px rgba(56, 189, 248, 0.5);
+            transition: transform 0.1s;
+        }
+        input[type=range]::-webkit-slider-thumb:hover {
+            transform: scale(1.15);
+        }
+        input[type=range]::-webkit-slider-runnable-track {
+            width: 100%;
+            height: 4px;
+            cursor: pointer;
+            background: #1e293b;
+            border-radius: 2px;
+        }
+        /* Glassmorphism panel */
+        .glass-panel {
+            background: rgba(15, 23, 42, 0.78);
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
+            border: 1px solid rgba(56, 189, 248, 0.15);
+        }
+    </style>
+</head>
+<body class="w-screen h-screen flex flex-col relative">
+
+    <!-- WebGL2 Custom Water Surface Shader Canvas -->
+    <canvas id="glCanvas" class="w-full h-full block cursor-crosshair touch-none"></canvas>
+    <!-- 2D Canvas Overlay for Raw Nodes Mode & Interactive Cursor UI -->
+    <canvas id="simCanvas" class="w-full h-full block pointer-events-none absolute inset-0"></canvas>
+
+    <!-- Top Header & Telemetry Bar -->
+    <div class="absolute top-4 left-4 right-4 flex flex-wrap justify-between items-start gap-4 pointer-events-none">
+        <!-- Title & Phase Badge -->
+        <div class="hideable-ui transition-opacity duration-300 glass-panel rounded-xl px-4 py-3 shadow-2xl pointer-events-auto flex items-center gap-3">
+            <div class="w-3 h-3 rounded-full bg-sky-400 animate-pulse shadow-[0_0_10px_#38bdf8]"></div>
+            <div>
+                <div class="flex items-center gap-2">
+                    <h1 class="text-sm sm:text-base font-bold tracking-tight text-white">2D HydroDynamics</h1>
+                    <span id="phaseBadge" class="text-[10px] font-mono uppercase tracking-wider px-2 py-0.5 rounded-full bg-cyan-500/20 text-cyan-300 border border-cyan-500/30">
+                        Phase 2: Water Shader
+                    </span>
+                </div>
+                <p class="text-xs text-slate-400 hidden sm:block">SPH Fluid Solver • WebGL Metaball Surface Shader</p>
+            </div>
+        </div>
+
+        <!-- Live Stats & Toggle Controls Button -->
+        <div class="flex items-center gap-2 pointer-events-auto">
+            <!-- Render Mode Quick Switcher -->
+            <div class="hideable-ui transition-opacity duration-300 glass-panel rounded-xl p-1 shadow-xl flex items-center gap-1">
+                <button id="modeShaderBtn" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-sky-500 text-slate-950 shadow-md transition">
+                    Water Shader
+                </button>
+                <button id="modeNodesBtn" class="px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-300 hover:text-white transition">
+                    Raw Nodes
+                </button>
+            </div>
+
+            <div class="hideable-ui transition-opacity duration-300 glass-panel rounded-xl px-3.5 py-2.5 shadow-xl flex items-center gap-4 text-xs font-mono">
+                <div>
+                    <span class="text-slate-400 block text-[10px]">NODES</span>
+                    <span id="statNodes" class="text-sky-400 font-semibold">0</span>
+                </div>
+                <div class="w-px h-6 bg-slate-700/80"></div>
+                <div>
+                    <span class="text-slate-400 block text-[10px]">FPS</span>
+                    <span id="statFps" class="text-emerald-400 font-semibold">60</span>
+                </div>
+            </div>
+
+            <button id="togglePanelBtn" class="hideable-ui transition-opacity duration-300 glass-panel hover:bg-slate-800/90 text-slate-200 rounded-xl p-3 shadow-xl transition active:scale-95" title="Toggle Physics Controls">
+                <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 text-sky-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6V4m0 2a2 2 0 100 4m0-4a2 2 0 110 4m-6 8a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4m6 6v10m6-2a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4" />
+                </svg>
+            </button>
+            
+            <!-- Hide UI Button -->
+            <button id="toggleUIBtn" class="glass-panel hover:bg-slate-800/90 text-slate-200 rounded-xl p-3 shadow-xl transition active:scale-95" title="Toggle UI">
+                <svg id="uiVisibleIcon" xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 text-emerald-400" viewBox="0 0 20 20" fill="currentColor">
+                    <path d="M10 12a2 2 0 100-4 2 2 0 000 4z" />
+                    <path fill-rule="evenodd" d="M.458 10C1.732 5.943 5.522 3 10 3s8.268 2.943 9.542 7c-1.274 4.057-5.064 7-9.542 7S1.732 14.057.458 10zM14 10a4 4 0 11-8 0 4 4 0 018 0z" clip-rule="evenodd" />
+                </svg>
+                <svg id="uiHiddenIcon" xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 text-slate-500 hidden" viewBox="0 0 20 20" fill="currentColor">
+                    <path fill-rule="evenodd" d="M3.707 2.293a1 1 0 00-1.414 1.414l14 14a1 1 0 001.414-1.414l-1.473-1.473A10.014 10.014 0 0019.542 10C18.268 5.943 14.478 3 10 3a9.958 9.958 0 00-4.512 1.074l-1.78-1.781zm4.261 4.26l1.514 1.515a2.003 2.003 0 012.45 2.45l1.514 1.514a4 4 0 00-5.478-5.478z" clip-rule="evenodd" />
+                    <path d="M12.454 16.697L9.75 13.992a4 4 0 01-3.742-3.741L2.335 6.578A9.98 9.98 0 00.458 10c1.274 4.057 5.065 7 9.542 7 .847 0 1.669-.105 2.454-.303z" />
+                </svg>
+            </button>
+        </div>
+    </div>
+
+    <!-- Collapsible Physics Control Drawer -->
+    <div id="controlPanel" class="glass-panel rounded-2xl p-4 sm:p-5 shadow-2xl absolute top-20 right-4 w-72 sm:w-80 max-h-[calc(100vh-140px)] overflow-y-auto transition-all duration-200 z-20">
+        <div class="flex justify-between items-center mb-4 pb-2 border-b border-slate-700/60">
+            <h2 class="text-xs font-bold uppercase tracking-wider text-slate-300">Solver Parameters</h2>
+            <button id="resetParamsBtn" class="text-xs text-sky-400 hover:text-sky-300 transition font-medium">Defaults</button>
+        </div>
+
+        <div class="space-y-4 text-xs">
+            <!-- Gravity -->
+            <div>
+                <div class="flex justify-between mb-1">
+                    <label class="text-slate-300 font-medium">Gravity</label>
+                    <span id="valGravity" class="font-mono text-sky-400">980</span>
+                </div>
+                <input type="range" id="paramGravity" min="-500" max="2000" step="20" value="980" class="w-full">
+            </div>
+
+            <!-- Target Density -->
+            <div>
+                <div class="flex justify-between mb-1">
+                    <label class="text-slate-300 font-medium">Rest Density</label>
+                    <span id="valDensity" class="font-mono text-sky-400">1.20</span>
+                </div>
+                <input type="range" id="paramDensity" min="0.4" max="3.0" step="0.05" value="1.20" class="w-full">
+            </div>
+
+            <!-- Pressure Stiffness -->
+            <div>
+                <div class="flex justify-between mb-1">
+                    <label class="text-slate-300 font-medium">Pressure Stiffness</label>
+                    <span id="valPressure" class="font-mono text-sky-400">450</span>
+                </div>
+                <input type="range" id="paramPressure" min="100" max="1200" step="10" value="450" class="w-full">
+            </div>
+
+            <!-- Viscosity -->
+            <div>
+                <div class="flex justify-between mb-1">
+                    <label class="text-slate-300 font-medium">Viscosity</label>
+                    <span id="valViscosity" class="font-mono text-sky-400">0.12</span>
+                </div>
+                <input type="range" id="paramViscosity" min="0.0" max="0.6" step="0.01" value="0.12" class="w-full">
+            </div>
+
+            <!-- Shader Surface Threshold (Cohesion Blend) -->
+            <div class="pt-2 border-t border-slate-700/60">
+                <div class="flex justify-between mb-1">
+                    <label class="text-slate-300 font-medium">Shader Blend Radius</label>
+                    <span id="valBlend" class="font-mono text-cyan-400">34</span>
+                </div>
+                <input type="range" id="paramBlend" min="18" max="55" step="1" value="34" class="w-full">
+            </div>
+
+            <!-- Node Visualization Mode -->
+            <div class="pt-2 border-t border-slate-700/60">
+                <label class="text-slate-300 font-medium block mb-2">Raw Node Coloring</label>
+                <div class="grid grid-cols-4 gap-1.5 bg-slate-900/80 p-1 rounded-lg border border-slate-800">
+                    <button data-viz="velocity" class="viz-btn active py-1.5 rounded-md font-medium text-[11px] bg-sky-500/20 text-sky-300 border border-sky-500/30 transition">Vel</button>
+                    <button data-viz="pressure" class="viz-btn py-1.5 rounded-md font-medium text-[11px] text-slate-400 hover:text-slate-200 transition">Pres</button>
+                    <button data-viz="fluidType" class="viz-btn py-1.5 rounded-md font-medium text-[11px] text-slate-400 hover:text-slate-200 transition">Type</button>
+                    <button data-viz="links" class="viz-btn py-1.5 rounded-md font-medium text-[11px] text-slate-400 hover:text-slate-200 transition">Mesh</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Bottom Interactive Toolbar -->
+    <div id="bottomUI" class="absolute bottom-3 left-3 right-3 flex justify-center pointer-events-none z-10 transition-opacity duration-300">
+        <div class="glass-panel rounded-2xl p-2 shadow-2xl pointer-events-auto flex flex-col gap-1.5 max-w-full">
+            <!-- Row 1: Force, Thermal, Wall & Fluid Phase Tools -->
+            <div class="flex flex-wrap items-center justify-center gap-1 sm:gap-1.5">
+                <button data-tool="repel" class="tool-btn active px-2.5 py-1.5 rounded-xl text-[11px] font-semibold bg-sky-500 text-slate-950 shadow-lg shadow-sky-500/25 transition active:scale-95">Repel</button>
+                <button data-tool="attract" class="tool-btn px-2.5 py-1.5 rounded-xl text-[11px] font-semibold text-slate-300 hover:bg-slate-800 transition active:scale-95">Pull</button>
+                <button data-tool="heat" class="tool-btn px-2.5 py-1.5 rounded-xl text-[11px] font-semibold text-orange-300 hover:bg-slate-800 border border-orange-500/30 transition active:scale-95">Heat</button>
+                <button data-tool="freeze" class="tool-btn px-2.5 py-1.5 rounded-xl text-[11px] font-semibold text-indigo-200 hover:bg-slate-800 border border-indigo-400/30 transition active:scale-95">Freeze</button>
+                <button data-tool="drawWall" class="tool-btn px-2.5 py-1.5 rounded-xl text-[11px] font-semibold text-slate-300 hover:bg-slate-800 transition active:scale-95">Draw Wall</button>
+
+                <div class="w-px h-5 bg-slate-700/80 mx-0.5 hidden sm:block"></div>
+
+                <button data-tool="spawn" data-type="0" class="tool-btn fluid-btn px-2.5 py-1.5 rounded-xl text-[11px] font-semibold text-cyan-300 hover:bg-slate-800 border border-cyan-500/30 transition active:scale-95">+ Water</button>
+                <button data-tool="spawn" data-type="1" class="tool-btn fluid-btn px-2.5 py-1.5 rounded-xl text-[11px] font-semibold text-yellow-400 hover:bg-slate-800 border border-yellow-500/30 transition active:scale-95">+ Oil</button>
+                <button data-tool="spawn" data-type="2" class="tool-btn fluid-btn px-2.5 py-1.5 rounded-xl text-[11px] font-semibold text-green-400 hover:bg-slate-800 border border-green-500/30 transition active:scale-95">+ Acid</button>
+            </div>
+
+            <!-- Row 2: Plumbing Fixtures, Rigid Toys & Tank Controls -->
+            <div class="flex flex-wrap items-center justify-center gap-1 sm:gap-1.5 pt-1.5 border-t border-slate-700/50">
+                <button data-tool="placeFaucet" class="tool-btn px-2.5 py-1 rounded-xl text-[11px] font-semibold text-teal-300 hover:bg-slate-800 border border-teal-500/30 transition active:scale-95">+ Faucet</button>
+                <button data-tool="placeDrain" class="tool-btn px-2.5 py-1 rounded-xl text-[11px] font-semibold text-purple-300 hover:bg-slate-800 border border-purple-500/30 transition active:scale-95">+ Drain</button>
+
+                <div class="w-px h-4 bg-slate-700/80 mx-0.5 hidden sm:block"></div>
+
+                <button data-spawn-toy="buoy" class="toy-btn px-2.5 py-1 rounded-xl text-[11px] font-semibold bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/30 transition active:scale-95">+ Buoy</button>
+                <button data-spawn-toy="crate" class="toy-btn px-2.5 py-1 rounded-xl text-[11px] font-semibold bg-orange-500/15 hover:bg-orange-500/25 text-orange-200 border border-orange-400/30 transition active:scale-95">+ Crate</button>
+                <button data-spawn-toy="steel" class="toy-btn px-2.5 py-1 rounded-xl text-[11px] font-semibold bg-slate-500/20 hover:bg-slate-500/30 text-slate-200 border border-slate-400/30 transition active:scale-95">+ Steel</button>
+                <button data-spawn-toy="plank" class="toy-btn px-2.5 py-1 rounded-xl text-[11px] font-semibold bg-yellow-600/20 hover:bg-yellow-600/30 text-yellow-200 border border-yellow-500/30 transition active:scale-95">+ Plank</button>
+
+                <div class="w-px h-4 bg-slate-700/80 mx-0.5 hidden sm:block"></div>
+
+                <button id="waveBtn" class="px-2.5 py-1 rounded-xl text-[11px] font-semibold bg-slate-800/90 hover:bg-slate-700 text-sky-300 border border-slate-700 transition active:scale-95">Wave</button>
+                <button id="tiltBtn" class="px-2.5 py-1 rounded-xl text-[11px] font-semibold bg-slate-800/90 hover:bg-slate-700 text-slate-300 border border-slate-700 transition active:scale-95">Tilt</button>
+                <button id="clearWallsBtn" class="px-2.5 py-1 rounded-xl text-[11px] font-semibold bg-slate-800/90 hover:bg-slate-700 text-slate-300 border border-slate-700 transition active:scale-95">Clear Walls</button>
+                <button id="clearToysBtn" class="px-2.5 py-1 rounded-xl text-[11px] font-semibold bg-slate-800/90 hover:bg-slate-700 text-slate-300 border border-slate-700 transition active:scale-95">Clear Toys</button>
+                <button id="emptyTankBtn" class="px-2.5 py-1 rounded-xl text-[11px] font-semibold bg-orange-500/15 hover:bg-orange-500/25 text-orange-300 border border-orange-500/30 transition active:scale-95">Empty</button>
+                <button id="resetSimBtn" class="px-2.5 py-1 rounded-xl text-[11px] font-semibold bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border border-rose-500/30 transition active:scale-95">Reset</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        /**
+         * ============================================================================
+         * 2D SPH FLUID ENGINE + CUSTOM WEBGL METABALL WATER SHADER (PHASE 2)
+         * ============================================================================
+         * How the Shader Blends Nearby Nodes Together:
+         * 1. Pass 1 (Scalar Field Accumulation): Each node renders a soft radial kernel
+         *    (metaball influence) into an offscreen floating-point/RGBA render target
+         *    using additive blending (`gl.ONE, gl.ONE`). Where nodes are close to each
+         *    other, their scalar fields sum up smoothly, bridging the gap between them!
+         *    We also accumulate weighted velocity in the G & B channels for foam/caustics.
+         * 2. Pass 2 (Surface Reconstruction & Lighting): A fullscreen fragment shader
+         *    samples the summed field & its neighbors (finite differences) to compute
+         *    the 2D/3D surface normal, applies an iso-surface threshold (`smoothstep`)
+         *    to form a sharp liquid boundary, and shades it with depth absorption,
+         *    caustic ripples, Fresnel rim glow, specular highlights, and whitewater foam.
+         */
+
+        const glCanvas = document.getElementById('glCanvas');
+        const canvas = document.getElementById('simCanvas');
+        const ctx = canvas.getContext('2d');
+
+        // Simulation Constants & Tunable Config
+        const MAX_PARTICLES = 1800;
+        const H = 26;                  // Smoothing kernel radius (interaction distance in px)
+        const H2 = H * H;
+        const NODE_RADIUS = 4.2;       // Visual radius of each node
+        const MIN_DIST = NODE_RADIUS * 2.0; // Hard-core minimum separation distance (8.4px)
+        const SUBSTEPS = 3;            // Physics substeps per frame for high stability
+
+        const config = {
+            gravity: 980,
+            restDensity: 1.20,
+            stiffness: 450,
+            nearStiffness: 950,        // Prevents particle clustering at high compression
+            viscosity: 0.12,
+            damping: 0.55,             // Boundary bounce restitution
+            blendRadius: 34,           // Shader metaball influence radius in px
+            renderMode: 'shader',      // 'shader' | 'nodes'
+            tool: 'repel',             // 'repel' | 'attract' | 'spawn'
+            vizMode: 'velocity'        // 'velocity' | 'pressure' | 'links'
+        };
+
+        // Particle State Arrays (Structure of Arrays for high performance)
+        let numParticles = 0;
+        const posX = new Float32Array(MAX_PARTICLES);
+        const posY = new Float32Array(MAX_PARTICLES);
+        const prevX = new Float32Array(MAX_PARTICLES);
+        const prevY = new Float32Array(MAX_PARTICLES);
+        const velX = new Float32Array(MAX_PARTICLES);
+        const velY = new Float32Array(MAX_PARTICLES);
+        const density = new Float32Array(MAX_PARTICLES);
+        const nearDensity = new Float32Array(MAX_PARTICLES);
+        const pressure = new Float32Array(MAX_PARTICLES);
+        const nearPressure = new Float32Array(MAX_PARTICLES);
+        const nodeType = new Uint8Array(MAX_PARTICLES); // 0: Water, 1: Oil, 2: Acid, 3: Ice, 4: Steam
+        const nodeTemp = new Float32Array(MAX_PARTICLES); // Celsius: <0 Ice, 0..100 Liquid, >100 Steam
+        const acidCharge = new Float32Array(MAX_PARTICLES); // Remaining corrosive capacity for Acid
+
+        // Spray & Splash Particle System
+        const sprayMAX = 3000;
+        let sprayCount = 0;
+        const sprayX = new Float32Array(sprayMAX);
+        const sprayY = new Float32Array(sprayMAX);
+        const sprayVX = new Float32Array(sprayMAX);
+        const sprayVY = new Float32Array(sprayMAX);
+        const sprayLife = new Float32Array(sprayMAX);
+        const sprayType = new Uint8Array(sprayMAX);
+
+        // Custom Walls, Plumbing Fixtures & Input State
+        let walls = [];
+        let faucets = [];
+        let drains = [];
+        let isDrawingWall = false;
+        let drawStartX = 0;
+        let drawStartY = 0;
+        let currentSpawnType = 0;
+        let tiltGravX = 0;
+        let tiltGravY = 1;
+        let tiltEnabled = false;
+
+        // Spatial Hash Grid Structures
+        let gridCols = 0;
+        let gridRows = 0;
+        let cellHead = new Int32Array(0);
+        const particleNext = new Int32Array(MAX_PARTICLES);
+
+        // Viewport & Tank Boundaries
+        let width = window.innerWidth;
+        let height = window.innerHeight;
+        let dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+        // Interactive Pointer State
+        const pointer = {
+            x: -1000,
+            y: -1000,
+            prevX: -1000,
+            prevY: -1000,
+            vx: 0,
+            vy: 0,
+            isDown: false,
+            radius: 95
+        };
+
+        // Multi-Shape Buoyant Rigid Bodies (Buoys, Wooden Crates, Steel Balls, Planks)
+        let rigidBodies = [];
+        let draggedBody = null;
+
+        function createRigidBody(kind, x, y) {
+            let body;
+            if (kind === 'buoy') {
+                body = {
+                    kind: 'buoy', shape: 'circle',
+                    x, y, vx: 0, vy: 0,
+                    r: 36, density: 0.15,
+                    angle: 0, angVel: 0
+                };
+            } else if (kind === 'steel') {
+                body = {
+                    kind: 'steel', shape: 'circle',
+                    x, y, vx: 0, vy: 0,
+                    r: 28, density: 4.8,
+                    angle: 0, angVel: 0
+                };
+            } else if (kind === 'crate') {
+                body = {
+                    kind: 'crate', shape: 'box',
+                    x, y, vx: 0, vy: 0,
+                    halfW: 30, halfH: 30, density: 1.05,
+                    angle: (Math.random() - 0.5) * 0.2, angVel: 0
+                };
+            } else {
+                // Floating buoyant plank
+                body = {
+                    kind: 'plank', shape: 'box',
+                    x, y, vx: 0, vy: 0,
+                    halfW: 66, halfH: 11, density: 0.25,
+                    angle: 0, angVel: 0
+                };
+            }
+
+            // Calculate True Mass and Inertia relative to fluid nodes
+            const nodeArea = Math.PI * NODE_RADIUS * NODE_RADIUS;
+            const area = body.shape === 'circle' ? Math.PI * body.r * body.r : 4 * body.halfW * body.halfH;
+            
+            // Nodes implicitly have density ~1.0
+            body.mass = (area / nodeArea) * body.density;
+
+            if (body.shape === 'box') {
+                body.inertia = body.mass * (body.halfW * body.halfW + body.halfH * body.halfH) / 3;
+            } else {
+                body.inertia = body.mass * (body.r * body.r) / 2;
+            }
+
+            return body;
+        }
+
+        function resetDefaultRigidBodies() {
+            rigidBodies = [
+                createRigidBody('buoy', width * 0.5, height * 0.26)
+            ];
+            draggedBody = null;
+        }
+
+        // Frame timing
+        let lastTime = performance.now();
+        let fpsSmooth = 60;
+        let simTime = 0;
+
+        // ============================================================================
+        // WEBGL CUSTOM WATER SHADER PIPELINE
+        // ============================================================================
+        const gl = glCanvas.getContext('webgl', { alpha: false, antialias: false, preserveDrawingBuffer: false });
+        let fieldProgram = null;
+        let waterProgram = null;
+        let fieldFBO = null;
+        let fieldTex = null;
+        let particleVBO = null;
+        let quadVBO = null;
+        const particleShaderData = new Float32Array(MAX_PARTICLES * 7); // x, y, vx, vy, r, g, b
+
+        function compileShader(type, source) {
+            const shader = gl.createShader(type);
+            gl.shaderSource(shader, source);
+            gl.compileShader(shader);
+            if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
+                console.error('Shader compile error:', gl.getShaderInfoLog(shader));
+                gl.deleteShader(shader);
+                return null;
+            }
+            return shader;
+        }
+
+        function createProgram(vsSource, fsSource) {
+            const vs = compileShader(gl.VERTEX_SHADER, vsSource);
+            const fs = compileShader(gl.FRAGMENT_SHADER, fsSource);
+            const prog = gl.createProgram();
+            gl.attachShader(prog, vs);
+            gl.attachShader(prog, fs);
+            gl.linkProgram(prog);
+            if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
+                console.error('Program link error:', gl.getProgramInfoLog(prog));
+                return null;
+            }
+            return prog;
+        }
+
+        function initWebGLShaders() {
+            if (!gl) return;
+
+            // --- PASS 1: Particle Metaball Field Splatting ---
+            const splatVS = `
+                attribute vec4 aParticle; // xy = pos, zw = vel
+                attribute vec3 aColor;
+                uniform vec2 uResolution;
+                uniform float uPointSize;
+                varying vec2 vVel;
+                varying vec3 vColor;
+
+                void main() {
+                    vec2 clip = (aParticle.xy / uResolution) * 2.0 - 1.0;
+                    clip.y = -clip.y;
+                    gl_Position = vec4(clip, 0.0, 1.0);
+                    gl_PointSize = uPointSize;
+                    vVel = aParticle.zw;
+                    vColor = aColor;
+                }
+            `;
+
+            const splatFS = `
+                precision mediump float;
+                varying vec2 vVel;
+                varying vec3 vColor;
+
+                void main() {
+                    vec2 d = gl_PointCoord * 2.0 - 1.0;
+                    float r2 = dot(d, d);
+                    if (r2 > 1.0) discard;
+
+                    float w = 1.0 - r2;
+                    float influence = w * w * w * 0.35;
+
+                    // Fast particles dynamically mix with white for procedural embedded foam
+                    float speed = clamp(length(vVel) / 700.0, 0.0, 1.0);
+                    vec3 kineticColor = mix(vColor, vec3(1.0), speed * 0.65);
+
+                    // Additive blending handles fluid color mixing seamlessly
+                    gl_FragColor = vec4(kineticColor * influence, influence);
+                }
+            `;
+
+            // --- PASS 2: Fluid Surface Reconstruction & Water Shading ---
+            const waterVS = `
+                attribute vec2 aPos;
+                varying vec2 vUv;
+                void main() {
+                    vUv = aPos * 0.5 + 0.5;
+                    gl_Position = vec4(aPos, 0.0, 1.0);
+                }
+            `;
+
+            const waterFS = `
+                precision mediump float;
+                varying vec2 vUv;
+                uniform sampler2D uFieldTex;
+                uniform vec2 uResolution;
+                uniform float uTime;
+
+                // Procedural animated caustic/noise pattern
+                float waterNoise(vec2 uv, float t) {
+                    vec2 p = uv * 12.0;
+                    float c1 = sin(p.x * 1.5 + t * 2.0 + cos(p.y * 1.8 - t * 1.2));
+                    float c2 = cos(p.y * 1.6 - t * 1.5 + sin(p.x * 1.4 + t * 1.6));
+                    return pow(clamp((c1 + c2) * 0.5 + 0.5, 0.0, 1.0), 3.0);
+                }
+
+                void main() {
+                    vec2 texel = 1.0 / uResolution;
+                    vec2 pixelPos = vUv * uResolution;
+
+                    // Sophisticated Background: Dark slate with a subtle radial vignette and grid
+                    vec2 centered = vUv - 0.5;
+                    float vignette = 1.0 - dot(centered, centered) * 0.8;
+                    vec3 bg = vec3(0.04, 0.06, 0.1) * vignette;
+                    
+                    vec2 gridDist = abs(mod(pixelPos, 50.0) - 25.0);
+                    float gridLine = smoothstep(24.0, 24.8, max(gridDist.x, gridDist.y));
+                    bg = mix(bg, vec3(0.1, 0.15, 0.22), gridLine * 0.5);
+
+                    // Sample summed node density field at current pixel and neighbors
+                    vec4 center = texture2D(uFieldTex, vUv);
+                    float density = center.a;
+
+                    // Iso-surface threshold
+                    float threshold = 0.20;
+                    float edgeSoftness = 0.045;
+                    float alpha = smoothstep(threshold - edgeSoftness, threshold + edgeSoftness, density);
+
+                    if (alpha <= 0.001) {
+                        gl_FragColor = vec4(bg, 1.0);
+                        return;
+                    }
+
+                    // Extract actual normalized fluid color (supports Water, Oil, and Acid mixing!)
+                    vec3 fluidColor = center.rgb / max(density, 0.001);
+
+                    // Compute 2D surface gradient (normal vector)
+                    float stepPx = 2.0;
+                    float dL = texture2D(uFieldTex, vUv - vec2(texel.x * stepPx, 0.0)).a;
+                    float dR = texture2D(uFieldTex, vUv + vec2(texel.x * stepPx, 0.0)).a;
+                    float dD = texture2D(uFieldTex, vUv - vec2(0.0, texel.y * stepPx)).a;
+                    float dU = texture2D(uFieldTex, vUv + vec2(0.0, texel.y * stepPx)).a;
+
+                    // Plump up the Z component weights for a rounder, more 3D liquid meniscus
+                    vec3 normal = normalize(vec3((dL - dR) * 4.0, (dD - dU) * 4.0, 0.45));
+
+                    // Chromatic Aberration Refraction (Glassy look)
+                    vec2 refractOffset = normal.xy * 35.0;
+                    vec2 refractUvR = pixelPos + refractOffset * 0.90;
+                    vec2 refractUvG = pixelPos + refractOffset * 1.00;
+                    vec2 refractUvB = pixelPos + refractOffset * 1.15;
+
+                    // Refracted grid lines sampled per-color channel
+                    float refLineR = smoothstep(23.5, 24.5, max(abs(mod(refractUvR.x, 50.0) - 25.0), abs(mod(refractUvR.y, 50.0) - 25.0)));
+                    float refLineG = smoothstep(23.5, 24.5, max(abs(mod(refractUvG.x, 50.0) - 25.0), abs(mod(refractUvG.y, 50.0) - 25.0)));
+                    float refLineB = smoothstep(23.5, 24.5, max(abs(mod(refractUvB.x, 50.0) - 25.0), abs(mod(refractUvB.y, 50.0) - 25.0)));
+                    
+                    vec3 refractedBg = vec3(
+                        mix(0.04 * vignette, 0.15, refLineR),
+                        mix(0.06 * vignette, 0.22, refLineG),
+                        mix(0.10 * vignette, 0.35, refLineB)
+                    );
+
+                    // Water depth absorption
+                    float depth = clamp((density - threshold) * 1.3, 0.0, 1.0);
+                    vec3 deepColor = fluidColor * 0.25; // Darken the native fluid color
+                    vec3 waterBody = mix(fluidColor, deepColor, smoothstep(0.0, 0.9, depth));
+
+                    // Subsurface scattering (Internal glow near the thin edges where light penetrates)
+                    float sss = smoothstep(threshold + 0.18, threshold, density) * alpha;
+                    waterBody += fluidColor * sss * 0.6;
+
+                    // Blend refracted background with water volume absorption
+                    waterBody = mix(refractedBg, waterBody, 0.65 + depth * 0.35);
+
+                    // High-frequency animated caustics inside the liquid volume
+                    float caustics = waterNoise(vUv + normal.xy * 0.05, uTime);
+                    waterBody += vec3(0.5, 0.8, 1.0) * caustics * (0.25 + 0.5 * (1.0 - depth));
+
+                    // Dual Specular Highlights
+                    // Dual Specular Highlights (Broad soft glint + Sharp bright glint)
+                    vec3 lightDir = normalize(vec3(-0.5, 0.8, 0.6));
+                    vec3 viewDir  = vec3(0.0, 0.0, 1.0);
+                    vec3 halfVec  = normalize(lightDir + viewDir);
+                    
+                    float NdotH = max(dot(normal, halfVec), 0.0);
+                    float specBroad = pow(NdotH, 35.0);
+                    float specSharp = pow(NdotH, 120.0);
+                    waterBody += vec3(0.7, 0.9, 1.0) * specBroad * 0.5;
+                    waterBody += vec3(1.0, 1.0, 1.0) * specSharp * 0.9;
+
+                    // Fresnel Rim Highlight & Meniscus Edge Glow
+                    float fresnel = pow(1.0 - clamp(normal.z, 0.0, 1.0), 3.0);
+                    waterBody += vec3(0.6, 0.9, 1.0) * fresnel * 0.6;
+
+                    // Procedural rim foam
+                    float foamDensity = smoothstep(threshold, threshold + 0.15, density) * smoothstep(threshold + 0.5, threshold + 0.1, density) * sss;
+                    float foamNoise = waterNoise(vUv * 2.0 - normal.xy * 0.1, uTime * 1.5);
+                    float foam = foamDensity * (0.5 + 0.5 * foamNoise);
+                    waterBody = mix(waterBody, vec3(0.95, 0.98, 1.0), clamp(foam * 1.5, 0.0, 0.95));
+
+                    // Final output with anti-aliased alpha compositing
+                    vec3 finalColor = mix(bg, waterBody, alpha);
+                    gl_FragColor = vec4(finalColor, 1.0);
+                }
+            `;
+
+            fieldProgram = createProgram(splatVS, splatFS);
+            waterProgram = createProgram(waterVS, waterFS);
+
+            particleVBO = gl.createBuffer();
+            quadVBO = gl.createBuffer();
+            gl.bindBuffer(gl.ARRAY_BUFFER, quadVBO);
+            gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([
+                -1, -1,  1, -1, -1,  1,
+                -1,  1,  1, -1,  1,  1
+            ]), gl.STATIC_DRAW);
+        }
+
+        function resizeFieldFBO(w, h) {
+            if (!gl) return;
+            if (fieldTex) gl.deleteTexture(fieldTex);
+            if (fieldFBO) gl.deleteFramebuffer(fieldFBO);
+
+            // Use half-float textures if available to prevent colors from clamping when accumulating
+            const extHalfFloat = gl.getExtension('OES_texture_half_float');
+            const extHalfFloatLinear = gl.getExtension('OES_texture_half_float_linear');
+            const texType = (extHalfFloat && extHalfFloatLinear) ? extHalfFloat.HALF_FLOAT_OES : gl.UNSIGNED_BYTE;
+
+            fieldTex = gl.createTexture();
+            gl.bindTexture(gl.TEXTURE_2D, fieldTex);
+            gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, texType, null);
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+
+            fieldFBO = gl.createFramebuffer();
+            gl.bindFramebuffer(gl.FRAMEBUFFER, fieldFBO);
+            gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, fieldTex, 0);
+            gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        }
+
+        /**
+         * Resizes canvases cleanly for HiDPI displays and rebuilds spatial hash grid
+         */
+        function resizeCanvas() {
+            width = window.innerWidth;
+            height = window.innerHeight;
+            dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+            canvas.width = Math.floor(width * dpr);
+            canvas.height = Math.floor(height * dpr);
+            ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+            if (gl) {
+                glCanvas.width = Math.floor(width * dpr);
+                glCanvas.height = Math.floor(height * dpr);
+                gl.viewport(0, 0, glCanvas.width, glCanvas.height);
+                resizeFieldFBO(glCanvas.width, glCanvas.height);
+            }
+
+            gridCols = Math.ceil(width / H) + 2;
+            gridRows = Math.ceil(height / H) + 2;
+            cellHead = new Int32Array(gridCols * gridRows);
+        }
+
+        /**
+         * Spawns a single water node at (x, y) with optional initial velocity
+         */
+        function addNode(x, y, vx = 0, vy = 0, type = 0) {
+            if (numParticles >= MAX_PARTICLES) return;
+            const i = numParticles++;
+            posX[i] = x;
+            posY[i] = y;
+            prevX[i] = x;
+            prevY[i] = y;
+            velX[i] = vx;
+            velY[i] = vy;
+            density[i] = 0;
+            nearDensity[i] = 0;
+            nodeType[i] = type;
+            nodeTemp[i] = type === 3 ? -15 : (type === 4 ? 115 : 22);
+            acidCharge[i] = type === 2 ? 120 : 0;
+        }
+
+        /**
+         * Removes node at index `i` in O(1) via swap-with-last
+         */
+        function removeNode(i) {
+            const last = --numParticles;
+            if (i < last) {
+                posX[i] = posX[last];
+                posY[i] = posY[last];
+                prevX[i] = prevX[last];
+                prevY[i] = prevY[last];
+                velX[i] = velX[last];
+                velY[i] = velY[last];
+                density[i] = density[last];
+                nearDensity[i] = nearDensity[last];
+                pressure[i] = pressure[last];
+                nearPressure[i] = nearPressure[last];
+                nodeType[i] = nodeType[last];
+                nodeTemp[i] = nodeTemp[last];
+                acidCharge[i] = acidCharge[last];
+            }
+        }
+
+        /**
+         * Initializes a structured dam-break block of water nodes
+         */
+        function initFluidDam() {
+            numParticles = 0;
+            const spacing = H * 0.56;
+            const cols = Math.min(34, Math.floor((width * 0.52) / spacing));
+            const rows = Math.min(32, Math.floor((height * 0.65) / spacing));
+
+            const startX = (width - cols * spacing) * 0.5;
+            const startY = Math.max(90, height * 0.18);
+
+            for (let r = 0; r < rows; r++) {
+                for (let c = 0; c < cols; c++) {
+                    if (numParticles >= MAX_PARTICLES) break;
+                    
+                    // Create layered phases: Oil on top, Water in middle, Acid on bottom
+                    let t = 0;
+                    if (r < rows * 0.35) t = 1; // Oil
+                    else if (r > rows * 0.75) t = 2; // Acid
+
+                    const jitterX = (Math.random() - 0.5) * 2.5;
+                    const jitterY = (Math.random() - 0.5) * 2.5;
+                    addNode(
+                        startX + c * spacing + jitterX,
+                        startY + r * spacing + jitterY,
+                        0, 0, t
+                    );
+                }
+            }
+            if (rigidBodies.length === 0) {
+                resetDefaultRigidBodies();
+            }
+            document.getElementById('statNodes').textContent = numParticles;
+        }
+
+        /**
+         * Inserts all active particles into a linked-list spatial hash grid
+         */
+        function updateSpatialGrid() {
+            cellHead.fill(-1);
+            for (let i = 0; i < numParticles; i++) {
+                const cx = Math.max(0, Math.min(gridCols - 1, (posX[i] / H) | 0));
+                const cy = Math.max(0, Math.min(gridRows - 1, (posY[i] / H) | 0));
+                const cellIdx = cy * gridCols + cx;
+                particleNext[i] = cellHead[cellIdx];
+                cellHead[cellIdx] = i;
+            }
+        }
+
+        /**
+         * Core Physics Step (Executed multiple times per frame via substeps)
+         */
+        function stepPhysics(dt) {
+            const pad = NODE_RADIUS + 4;
+            const maxX = width - pad;
+            const maxY = height - pad;
+
+            // --- 0. Rigid Bodies Integration & Wall Collisions ---
+            for (let bIdx = 0; bIdx < rigidBodies.length; bIdx++) {
+                const body = rigidBodies[bIdx];
+                const extent = body.shape === 'circle'
+                    ? body.r
+                    : Math.hypot(body.halfW, body.halfH);
+
+                if (draggedBody === body) {
+                    body.vx = (pointer.x - body.x) * 35;
+                    body.vy = (pointer.y - body.y) * 35;
+                    body.x += body.vx * dt;
+                    body.y += body.vy * dt;
+                    body.angVel *= 0.85;
+                    body.angle += body.angVel * dt;
+                } else {
+                    body.vx += tiltGravX * config.gravity * dt;
+                    body.vy += tiltGravY * config.gravity * dt;
+                    body.x += body.vx * dt;
+                    body.y += body.vy * dt;
+                    body.angle += body.angVel * dt;
+
+                    // Tank boundary collisions
+                    const boundPad = (body.shape === 'circle' ? body.r : body.halfH) + 4;
+                    if (body.x < boundPad) { body.x = boundPad; body.vx *= -0.55; }
+                    else if (body.x > width - boundPad) { body.x = width - boundPad; body.vx *= -0.55; }
+                    if (body.y < boundPad) { body.y = boundPad; body.vy *= -0.55; }
+                    else if (body.y > height - boundPad) {
+                        body.y = height - boundPad;
+                        body.vy *= -0.45;
+                        body.vx *= 0.96;
+                        body.angVel *= 0.90;
+                    }
+
+                    // Custom wall collisions for rigid bodies
+                    for (let w of walls) {
+                        const dx = w.x2 - w.x1;
+                        const dy = w.y2 - w.y1;
+                        const lenSq = dx * dx + dy * dy;
+                        if (lenSq < 1) continue;
+                        const t = Math.max(0, Math.min(1, ((body.x - w.x1) * dx + (body.y - w.y1) * dy) / lenSq));
+                        const projX = w.x1 + t * dx;
+                        const projY = w.y1 + t * dy;
+                        const odx = body.x - projX;
+                        const ody = body.y - projY;
+                        const odistSq = odx * odx + ody * ody;
+                        const bRad = (body.shape === 'circle' ? body.r : (body.halfW + body.halfH) * 0.5) + 3;
+                        if (odistSq < bRad * bRad && odistSq > 0.001) {
+                            const dist = Math.sqrt(odistSq);
+                            const nx = odx / dist;
+                            const ny = ody / dist;
+                            const pen = bRad - dist;
+                            body.x += nx * pen;
+                            body.y += ny * pen;
+                            const vn = body.vx * nx + body.vy * ny;
+                            if (vn < 0) {
+                                body.vx -= 1.4 * vn * nx;
+                                body.vy -= 1.4 * vn * ny;
+                                body.angVel *= 0.92;
+                            }
+                        }
+                    }
+
+                    // Water & air damping
+                    body.vx *= 0.994;
+                    body.vy *= 0.994;
+                    body.angVel *= 0.975;
+                }
+            }
+
+            // Rigid-body to rigid-body soft separation
+            for (let a = 0; a < rigidBodies.length; a++) {
+                for (let b = a + 1; b < rigidBodies.length; b++) {
+                    const b1 = rigidBodies[a];
+                    const b2 = rigidBodies[b];
+                    const r1 = b1.shape === 'circle' ? b1.r : (b1.halfW + b1.halfH) * 0.55;
+                    const r2 = b2.shape === 'circle' ? b2.r : (b2.halfW + b2.halfH) * 0.55;
+                    const dx = b2.x - b1.x;
+                    const dy = b2.y - b1.y;
+                    const minSum = r1 + r2;
+                    const d2 = dx * dx + dy * dy;
+                    if (d2 < minSum * minSum && d2 > 0.001) {
+                        const dist = Math.sqrt(d2);
+                        const nx = dx / dist;
+                        const ny = dy / dist;
+                        const pen = (minSum - dist) * 0.5;
+                        if (draggedBody !== b1) { b1.x -= nx * pen; b1.y -= ny * pen; }
+                        if (draggedBody !== b2) { b2.x += nx * pen; b2.y += ny * pen; }
+                        const rvx = b2.vx - b1.vx;
+                        const rvy = b2.vy - b1.vy;
+                        const vn = rvx * nx + rvy * ny;
+                        if (vn < 0) {
+                            // Use true mass for rigid body collisions
+                            const imp = -1.3 * vn / (1 / b1.mass + 1 / b2.mass);
+                            if (draggedBody !== b1) { b1.vx -= (imp / b1.mass) * nx; b1.vy -= (imp / b1.mass) * ny; }
+                            if (draggedBody !== b2) { b2.vx += (imp / b2.mass) * nx; b2.vy += (imp / b2.mass) * ny; }
+                        }
+                    }
+                }
+            }
+
+            // 1. Apply external forces (gravity, thermodynamics, pointer tools, drains, rigid bodies)
+            for (let i = 0; i < numParticles; i++) {
+                let type = nodeType[i];
+
+                // Thermodynamics: Ambient temperature drift & phase transitions
+                if (type === 3) {
+                    // Ice slowly melts back into Water
+                    nodeTemp[i] += 1.6 * dt;
+                    if (nodeTemp[i] >= 0) {
+                        nodeType[i] = 0;
+                        type = 0;
+                    }
+                } else if (type === 4) {
+                    // Steam rises, cools faster near ceiling, and condenses back into Water droplets
+                    const ceilingCool = posY[i] < 95 ? 24 : 9;
+                    nodeTemp[i] -= ceilingCool * dt;
+                    velX[i] += Math.sin(simTime * 6.0 + i * 0.7) * 260 * dt;
+                    if (nodeTemp[i] <= 85) {
+                        nodeType[i] = 0;
+                        nodeTemp[i] = 45;
+                        type = 0;
+                    }
+                }
+
+                // Gravity scaled by phase type (0: Water, 1: Oil, 2: Acid, 3: Ice floats, 4: Steam rises)
+                let gravScale = 1.0;
+                if (type === 1) gravScale = 0.62;
+                else if (type === 2) gravScale = 1.38;
+                else if (type === 3) gravScale = 0.38;
+                else if (type === 4) gravScale = -0.58;
+
+                velX[i] += tiltGravX * config.gravity * gravScale * dt;
+                velY[i] += tiltGravY * config.gravity * gravScale * dt;
+
+                // Pointer Interaction Forces & Thermal Rays
+                if (pointer.isDown && config.tool !== 'spawn' && config.tool !== 'drawWall' && config.tool !== 'placeFaucet' && config.tool !== 'placeDrain') {
+                    const dx = posX[i] - pointer.x;
+                    const dy = posY[i] - pointer.y;
+                    const distSq = dx * dx + dy * dy;
+                    const r = pointer.radius;
+
+                    if (distSq < r * r && distSq > 0.001) {
+                        const dist = Math.sqrt(distSq);
+                        const falloff = 1 - dist / r;
+                        const nx = dx / dist;
+                        const ny = dy / dist;
+
+                        if (config.tool === 'repel') {
+                            const strength = 3800 * falloff;
+                            velX[i] += (nx * strength + pointer.vx * 8 * falloff) * dt;
+                            velY[i] += (ny * strength + pointer.vy * 8 * falloff) * dt;
+                        } else if (config.tool === 'attract') {
+                            const pull = 2800 * falloff;
+                            const swirl = 1400 * falloff;
+                            velX[i] += (-nx * pull - ny * swirl) * dt;
+                            velY[i] += (-ny * pull + nx * swirl) * dt;
+                        } else if (config.tool === 'heat') {
+                            // Heat Torch: melts Ice to Water, boils Water to Steam
+                            nodeTemp[i] += 220 * falloff * dt;
+                            velY[i] -= 180 * falloff * dt; // Thermal updraft
+                            if (type === 3 && nodeTemp[i] >= 0) {
+                                nodeType[i] = 0;
+                                type = 0;
+                            } else if (type === 0 && nodeTemp[i] >= 100) {
+                                nodeType[i] = 4;
+                                nodeTemp[i] = 120;
+                                type = 4;
+                            }
+                        } else if (config.tool === 'freeze') {
+                            // Freeze Ray: condenses Steam to Water, freezes Water to Ice
+                            nodeTemp[i] -= 220 * falloff * dt;
+                            velX[i] *= (1 - 0.4 * falloff * dt);
+                            velY[i] *= (1 - 0.4 * falloff * dt);
+                            if (type === 4 && nodeTemp[i] <= 90) {
+                                nodeType[i] = 0;
+                                nodeTemp[i] = 15;
+                                type = 0;
+                            } else if (type === 0 && nodeTemp[i] <= 0) {
+                                nodeType[i] = 3;
+                                nodeTemp[i] = -20;
+                                type = 3;
+                            }
+                        }
+                    }
+                }
+
+                // Direct SPH boundary repulsion
+                const px = posX[i];
+                const py = posY[i];
+                const wallMargin = MIN_DIST * 1.15;
+                if (px - pad < wallMargin) {
+                    const pen = 1 - (px - pad) / wallMargin;
+                    velX[i] += pen * pen * 2600 * dt;
+                } else if (maxX - px < wallMargin) {
+                    const pen = 1 - (maxX - px) / wallMargin;
+                    velX[i] -= pen * pen * 2600 * dt;
+                }
+                if (maxY - py < wallMargin) {
+                    const pen = 1 - (maxY - py) / wallMargin;
+                    velY[i] -= pen * pen * 3400 * dt;
+                }
+
+                // Two-Way Coupling with Multi-Shape Rigid Bodies
+                for (let bIdx = 0; bIdx < rigidBodies.length; bIdx++) {
+                    const body = rigidBodies[bIdx];
+                    let hit = false;
+                    let nx = 0, ny = 0, overlap = 0;
+
+                    if (body.shape === 'circle') {
+                        const odx = posX[i] - body.x;
+                        const ody = posY[i] - body.y;
+                        const odistSq = odx * odx + ody * ody;
+                        const minDist = body.r + NODE_RADIUS;
+                        if (odistSq < minDist * minDist && odistSq > 0.0001) {
+                            const dist = Math.sqrt(odistSq);
+                            nx = odx / dist;
+                            ny = ody / dist;
+                            overlap = minDist - dist;
+                            hit = true;
+                        }
+                    } else {
+                        // Oriented Bounding Box (Crate or Plank)
+                        const cosA = Math.cos(-body.angle);
+                        const sinA = Math.sin(-body.angle);
+                        const relX = posX[i] - body.x;
+                        const relY = posY[i] - body.y;
+                        const localX = relX * cosA - relY * sinA;
+                        const localY = relX * sinA + relY * cosA;
+
+                        const clampedX = Math.max(-body.halfW, Math.min(body.halfW, localX));
+                        const clampedY = Math.max(-body.halfH, Math.min(body.halfH, localY));
+                        const dx = localX - clampedX;
+                        const dy = localY - clampedY;
+                        const distSq = dx * dx + dy * dy;
+
+                        if (distSq < NODE_RADIUS * NODE_RADIUS) {
+                            let lnx = 0, lny = 0;
+                            if (distSq > 0.0001) {
+                                const dist = Math.sqrt(distSq);
+                                lnx = dx / dist;
+                                lny = dy / dist;
+                                overlap = NODE_RADIUS - dist;
+                            } else {
+                                // Inside box: push out nearest face
+                                const penX = body.halfW - Math.abs(localX);
+                                const penY = body.halfH - Math.abs(localY);
+                                if (penX < penY) {
+                                    lnx = localX >= 0 ? 1 : -1;
+                                    overlap = penX + NODE_RADIUS;
+                                } else {
+                                    lny = localY >= 0 ? 1 : -1;
+                                    overlap = penY + NODE_RADIUS;
+                                }
+                            }
+                            const wCos = Math.cos(body.angle);
+                            const wSin = Math.sin(body.angle);
+                            nx = lnx * wCos - lny * wSin;
+                            ny = lnx * wSin + lny * wCos;
+                            hit = true;
+                        }
+                    }
+
+                    if (hit) {
+                        // 1. Resolve overlap smoothly (softer positional push prevents jitter)
+                        posX[i] += nx * overlap * 0.85;
+                        posY[i] += ny * overlap * 0.85;
+
+                        // 2. True Momentum Exchange (Viscous Drag & Friction)
+                        const rx = posX[i] - body.x;
+                        const ry = posY[i] - body.y;
+
+                        // Calculate rigid body velocity at the exact contact point
+                        const ptVx = body.vx - body.angVel * ry;
+                        const ptVy = body.vy + body.angVel * rx;
+
+                        // Relative velocity between fluid node and rigid body
+                        const rvx = velX[i] - ptVx;
+                        const rvy = velY[i] - ptVy;
+
+                        // Project relative velocity onto normal (approach speed) and tangent (slip speed)
+                        const vn = rvx * nx + rvy * ny;
+                        const vtX = rvx - vn * nx;
+                        const vtY = rvy - vn * ny;
+
+                        // Apply Viscous Drag & Collision Impulse to Fluid
+                        let fluidImpulseX = 0;
+                        let fluidImpulseY = 0;
+
+                        if (vn < 0) {
+                            // Inelastic collision (restitution 0): water absorbs the impact, stopping bouncy trampoline effect
+                            fluidImpulseX -= nx * vn * 1.0;
+                            fluidImpulseY -= ny * vn * 1.0;
+                        }
+                        
+                        // Strong surface friction: objects get realistically dragged by currents & resist sinking
+                        const friction = 0.85;
+                        fluidImpulseX -= vtX * friction;
+                        fluidImpulseY -= vtY * friction;
+
+                        velX[i] += fluidImpulseX;
+                        velY[i] += fluidImpulseY;
+
+                        if (draggedBody !== body) {
+                            // 3. Apply Forces back to the Rigid Body using TRUE MASS
+                            // Softened buoyancy spring prevents objects from rocketing out of the water
+                            const buoyStiffness = 280; 
+                            const overlapForceX = -nx * overlap * buoyStiffness;
+                            const overlapForceY = -ny * overlap * buoyStiffness;
+
+                            // Total impulse = spring force * dt + reaction from fluid momentum change (Newton's 3rd Law)
+                            const impulseX = overlapForceX * dt - fluidImpulseX;
+                            const impulseY = overlapForceY * dt - fluidImpulseY;
+
+                            body.vx += impulseX / body.mass;
+                            body.vy += impulseY / body.mass;
+
+                            // Torque: r x Impulse = rx * Iy - ry * Ix
+                            body.angVel += (rx * impulseY - ry * impulseX) / body.inertia;
+                        }
+
+                        // Splash spray on heavy impact
+                        if (draggedBody !== body && (Math.abs(body.vx) > 260 || Math.abs(body.vy) > 260) && Math.random() < 0.2) {
+                            if (sprayCount < sprayMAX) {
+                                const idx = sprayCount++;
+                                sprayX[idx] = posX[i];
+                                sprayY[idx] = posY[i];
+                                sprayVX[idx] = nx * 460 + (Math.random() - 0.5) * 180;
+                                sprayVY[idx] = ny * 460 + (Math.random() - 0.5) * 180;
+                                sprayLife[idx] = 0.35 + Math.random() * 0.3;
+                                sprayType[idx] = type;
+                            }
+                        }
+                    }
+                }
+
+                // Store previous position for Position-Based / Double-Density velocity derivation
+                prevX[i] = posX[i];
+                prevY[i] = posY[i];
+
+                // Advance position
+                posX[i] += velX[i] * dt;
+                posY[i] += velY[i] * dt;
+            }
+
+            // 2. Rebuild Spatial Hash Grid for neighbor queries
+            updateSpatialGrid();
+
+            // 3. Compute Density & Near-Density using Spiky SPH Kernels
+            for (let i = 0; i < numParticles; i++) {
+                let rho = 0;
+                let nearRho = 0;
+
+                const px = posX[i];
+                const py = posY[i];
+                const cx = (px / H) | 0;
+                const cy = (py / H) | 0;
+
+                for (let oy = -1; oy <= 1; oy++) {
+                    const ny = cy + oy;
+                    if (ny < 0 || ny >= gridRows) continue;
+                    const rowOffset = ny * gridCols;
+
+                    for (let ox = -1; ox <= 1; ox++) {
+                        const nx = cx + ox;
+                        if (nx < 0 || nx >= gridCols) continue;
+
+                        let j = cellHead[rowOffset + nx];
+                        while (j !== -1) {
+                            const dx = posX[j] - px;
+                            const dy = posY[j] - py;
+                            const d2 = dx * dx + dy * dy;
+
+                            if (d2 < H2) {
+                                const q = 1 - Math.sqrt(d2) / H;
+                                const q2 = q * q;
+                                rho += q2;
+                                nearRho += q2 * q;
+                            }
+                            j = particleNext[j];
+                        }
+                    }
+                }
+
+                density[i] = rho;
+                nearDensity[i] = nearRho;
+
+                // Modulate rest density per phase
+                const type = nodeType[i];
+                let myRestDensity = config.restDensity;
+                if (type === 1) myRestDensity *= 0.72;      // Oil
+                else if (type === 2) myRestDensity *= 1.38; // Acid
+                else if (type === 3) myRestDensity *= 0.85; // Ice
+                else if (type === 4) myRestDensity *= 0.45; // Steam
+
+                pressure[i] = Math.max(0, config.stiffness * (rho - myRestDensity));
+                nearPressure[i] = config.nearStiffness * nearRho;
+            }
+
+            // 4. Double-Density Relaxation, Ice Cohesion & Viscosity Impulse
+            for (let i = 0; i < numParticles; i++) {
+                const px = posX[i];
+                const py = posY[i];
+                const pi = pressure[i];
+                const npi = nearPressure[i];
+                const ti = nodeType[i];
+
+                let dispX = 0;
+                let dispY = 0;
+
+                const cx = (px / H) | 0;
+                const cy = (py / H) | 0;
+
+                for (let oy = -1; oy <= 1; oy++) {
+                    const ny = cy + oy;
+                    if (ny < 0 || ny >= gridRows) continue;
+                    const rowOffset = ny * gridCols;
+
+                    for (let ox = -1; ox <= 1; ox++) {
+                        const nx = cx + ox;
+                        if (nx < 0 || nx >= gridCols) continue;
+
+                        let j = cellHead[rowOffset + nx];
+                        while (j !== -1) {
+                            if (i !== j) {
+                                const dx = posX[j] - px;
+                                const dy = posY[j] - py;
+                                const d2 = dx * dx + dy * dy;
+
+                                if (d2 < H2 && d2 > 1e-6) {
+                                    const dist = Math.sqrt(d2);
+                                    const q = 1 - dist / H;
+                                    const invDist = 1 / dist;
+                                    const dirX = dx * invDist;
+                                    const dirY = dy * invDist;
+
+                                    // Symmetric pressure displacement
+                                    const totalP = (pi + pressure[j]) * 0.5 * q + (npi + nearPressure[j]) * 0.5 * q * q;
+                                    const dMag = totalP * dt * dt;
+
+                                    dispX -= dirX * dMag;
+                                    dispY -= dirY * dMag;
+
+                                    // Ice-to-Ice rigid clustering cohesion so frozen blocks stick together
+                                    if (ti === 3 && nodeType[j] === 3 && dist > MIN_DIST * 1.05) {
+                                        const bond = (dist - MIN_DIST * 1.05) * 14.0 * dt * dt;
+                                        dispX += dirX * bond;
+                                        dispY += dirY * bond;
+                                    }
+
+                                    // Viscosity (high locking for Ice, normal for fluids)
+                                    const effVisc = (ti === 3 && nodeType[j] === 3) ? 0.65 : config.viscosity;
+                                    if (effVisc > 0) {
+                                        const rvx = velX[j] - velX[i];
+                                        const rvy = velY[j] - velY[i];
+                                        const u = rvx * dirX + rvy * dirY;
+                                        if (u > 0) {
+                                            const viscImpulse = effVisc * q * u * dt;
+                                            velX[i] += dirX * viscImpulse;
+                                            velY[i] += dirY * viscImpulse;
+                                        }
+                                    }
+                                }
+                            }
+                            j = particleNext[j];
+                        }
+                    }
+                }
+
+                posX[i] += dispX;
+                posY[i] += dispY;
+            }
+
+            // 4b. Dedicated Hard-Sphere Collision Pass & Reactive Acid Wall Corrosion
+            for (let pass = 0; pass < 2; pass++) {
+                for (let i = 0; i < numParticles; i++) {
+                    let px = posX[i];
+                    let py = posY[i];
+                    const cx = (px / H) | 0;
+                    const cy = (py / H) | 0;
+
+                    for (let oy = -1; oy <= 1; oy++) {
+                        const ny = cy + oy;
+                        if (ny < 0 || ny >= gridRows) continue;
+                        const rowOffset = ny * gridCols;
+
+                        for (let ox = -1; ox <= 1; ox++) {
+                            const nx = cx + ox;
+                            if (nx < 0 || nx >= gridCols) continue;
+
+                            let j = cellHead[rowOffset + nx];
+                            while (j !== -1) {
+                                if (j > i) {
+                                    const dx = posX[j] - px;
+                                    const dy = posY[j] - py;
+                                    const d2 = dx * dx + dy * dy;
+
+                                    if (d2 < MIN_DIST * MIN_DIST && d2 > 1e-6) {
+                                        const dist = Math.sqrt(d2);
+                                        const overlap = (MIN_DIST - dist) * 0.45;
+                                        const nxDir = dx / dist;
+                                        const nyDir = dy / dist;
+
+                                        px -= nxDir * overlap;
+                                        py -= nyDir * overlap;
+                                        posX[j] += nxDir * overlap;
+                                        posY[j] += nyDir * overlap;
+                                    }
+                                }
+                                j = particleNext[j];
+                            }
+                        }
+                    }
+                    
+                    // Collision with custom drawn walls + Acid Corrosion!
+                    for (let w of walls) {
+                        if (w.hp <= 0) continue;
+                        const dx = w.x2 - w.x1;
+                        const dy = w.y2 - w.y1;
+                        const lenSq = dx * dx + dy * dy;
+                        if (lenSq < 1) continue;
+                        
+                        const t = Math.max(0, Math.min(1, ((px - w.x1) * dx + (py - w.y1) * dy) / lenSq));
+                        const projX = w.x1 + t * dx;
+                        const projY = w.y1 + t * dy;
+                        
+                        const odx = px - projX;
+                        const ody = py - projY;
+                        const odistSq = odx * odx + ody * ody;
+                        
+                        if (odistSq < MIN_DIST * MIN_DIST && odistSq > 0.0001) {
+                            const dist = Math.sqrt(odistSq);
+                            const overlap = MIN_DIST - dist;
+                            px += (odx / dist) * overlap;
+                            py += (ody / dist) * overlap;
+
+                            // Acid (type 2) corrodes walls on contact & spawns fizzing bubbles!
+                            if (pass === 0 && nodeType[i] === 2) {
+                                const dmg = 26 * dt;
+                                w.hp -= dmg;
+                                acidCharge[i] -= dmg;
+                                if (acidCharge[i] <= 0) {
+                                    nodeType[i] = 0; // Neutralized into water after dissolving walls
+                                }
+                                if (Math.random() < 0.16 && sprayCount < sprayMAX) {
+                                    const sIdx = sprayCount++;
+                                    sprayX[sIdx] = projX + (Math.random() - 0.5) * 6;
+                                    sprayY[sIdx] = projY + (Math.random() - 0.5) * 6;
+                                    sprayVX[sIdx] = (Math.random() - 0.5) * 140;
+                                    sprayVY[sIdx] = -90 - Math.random() * 140;
+                                    sprayLife[sIdx] = 0.25 + Math.random() * 0.25;
+                                    sprayType[sIdx] = 2;
+                                }
+                            }
+                        }
+                    }
+
+                    // Clamp inside tank bounds during relaxation so wall nodes push upward/inward
+                    posX[i] = Math.max(pad, Math.min(maxX, px));
+                    posY[i] = Math.max(pad, Math.min(maxY, py));
+                }
+            }
+
+            // Purge dissolved wall segments
+            if (walls.length > 0) {
+                walls = walls.filter(w => w.hp > 0);
+            }
+
+            // 5. Update velocities from position deltas, enforce tank boundaries, & Drain suction
+            for (let i = numParticles - 1; i >= 0; i--) {
+                velX[i] = (posX[i] - prevX[i]) / dt;
+                velY[i] = (posY[i] - prevY[i]) / dt;
+
+                // Drain fixture suction & absorption
+                let drained = false;
+                for (let dIdx = 0; dIdx < drains.length; dIdx++) {
+                    const drain = drains[dIdx];
+                    const dx = drain.x - posX[i];
+                    const dy = drain.y - posY[i];
+                    const distSq = dx * dx + dy * dy;
+                    if (distSq < drain.r * drain.r) {
+                        removeNode(i);
+                        drained = true;
+                        break;
+                    } else if (distSq < (drain.r * 2.4) * (drain.r * 2.4) && distSq > 0.01) {
+                        const dist = Math.sqrt(distSq);
+                        const pull = 1800 * (1 - dist / (drain.r * 2.4)) * dt;
+                        velX[i] += (dx / dist) * pull;
+                        velY[i] += (dy / dist) * pull;
+                    }
+                }
+                if (drained) continue;
+
+                // Speed cap to prevent numerical explosions
+                const speedSq = velX[i] * velX[i] + velY[i] * velY[i];
+                if (speedSq > 2200 * 2200) {
+                    const scale = 2200 / Math.sqrt(speedSq);
+                    velX[i] *= scale;
+                    velY[i] *= scale;
+                }
+
+                // Tank Wall Collisions
+                if (posX[i] < pad) {
+                    posX[i] = pad;
+                    velX[i] *= -config.damping;
+                } else if (posX[i] > maxX) {
+                    posX[i] = maxX;
+                    velX[i] *= -config.damping;
+                }
+
+                if (posY[i] < pad) {
+                    posY[i] = pad;
+                    velY[i] *= -config.damping;
+                } else if (posY[i] > maxY) {
+                    posY[i] = maxY;
+                    velY[i] *= -config.damping;
+                }
+                
+                // Spray Splashing from high speed/surface nodes
+                const spraySpeedSq = velX[i] * velX[i] + velY[i] * velY[i];
+                if (spraySpeedSq > 950 * 950 && nearDensity[i] < 0.6 && nodeType[i] !== 3 && Math.random() < 0.06) {
+                    const count = (Math.random() * 3) | 0;
+                    for (let k = 0; k < count; k++) {
+                        if (sprayCount >= sprayMAX) break;
+                        const idx = sprayCount++;
+                        sprayX[idx] = posX[i];
+                        sprayY[idx] = posY[i];
+                        sprayVX[idx] = velX[i] * 0.8 + (Math.random() - 0.5) * 300;
+                        sprayVY[idx] = velY[i] * 0.8 + (Math.random() - 0.5) * 300;
+                        sprayLife[idx] = 0.3 + Math.random() * 0.4;
+                        sprayType[idx] = nodeType[i];
+                    }
+                }
+            }
+        }
+
+        /**
+         * Renders the WebGL Water Shader and/or 2D Raw Nodes + Interactive Cursor
+         */
+        function render() {
+            // Clear 2D overlay canvas
+            ctx.clearRect(0, 0, width, height);
+
+            if (config.renderMode === 'shader' && gl && fieldProgram && waterProgram) {
+                glCanvas.style.display = 'block';
+
+                // Pack active node positions, velocities, and phase colors into buffer
+                for (let i = 0; i < numParticles; i++) {
+                    const idx = i * 7;
+                    particleShaderData[idx]     = posX[i];
+                    particleShaderData[idx + 1] = posY[i];
+                    particleShaderData[idx + 2] = velX[i];
+                    particleShaderData[idx + 3] = velY[i];
+                    
+                    const t = nodeType[i];
+                    if (t === 0) { // Water (Cyan)
+                        particleShaderData[idx + 4] = 0.15;
+                        particleShaderData[idx + 5] = 0.85;
+                        particleShaderData[idx + 6] = 0.95;
+                    } else if (t === 1) { // Oil (Gold)
+                        particleShaderData[idx + 4] = 0.85;
+                        particleShaderData[idx + 5] = 0.70;
+                        particleShaderData[idx + 6] = 0.15;
+                    } else if (t === 2) { // Acid (Neon Green)
+                        particleShaderData[idx + 4] = 0.35;
+                        particleShaderData[idx + 5] = 0.95;
+                        particleShaderData[idx + 6] = 0.15;
+                    } else if (t === 3) { // Ice (Crystalline Frost Blue)
+                        particleShaderData[idx + 4] = 0.74;
+                        particleShaderData[idx + 5] = 0.93;
+                        particleShaderData[idx + 6] = 1.00;
+                    } else { // Steam (Misty Vapor)
+                        particleShaderData[idx + 4] = 0.88;
+                        particleShaderData[idx + 5] = 0.93;
+                        particleShaderData[idx + 6] = 0.98;
+                    }
+                }
+
+                // --- PASS 1: Render Node Density Field to Offscreen FBO ---
+                gl.bindFramebuffer(gl.FRAMEBUFFER, fieldFBO);
+                gl.viewport(0, 0, glCanvas.width, glCanvas.height);
+                gl.clearColor(0, 0, 0, 0);
+                gl.clear(gl.COLOR_BUFFER_BIT);
+
+                // Additive blending sums overlapping kernels when nodes are next to each other
+                gl.enable(gl.BLEND);
+                gl.blendFunc(gl.ONE, gl.ONE);
+
+                gl.useProgram(fieldProgram);
+                gl.uniform2f(gl.getUniformLocation(fieldProgram, 'uResolution'), width, height);
+                gl.uniform1f(gl.getUniformLocation(fieldProgram, 'uPointSize'), config.blendRadius * 2.0 * dpr);
+
+                gl.bindBuffer(gl.ARRAY_BUFFER, particleVBO);
+                gl.bufferData(gl.ARRAY_BUFFER, particleShaderData.subarray(0, numParticles * 7), gl.DYNAMIC_DRAW);
+
+                const aParticleLoc = gl.getAttribLocation(fieldProgram, 'aParticle');
+                const aColorLoc = gl.getAttribLocation(fieldProgram, 'aColor');
+                
+                gl.enableVertexAttribArray(aParticleLoc);
+                gl.vertexAttribPointer(aParticleLoc, 4, gl.FLOAT, false, 28, 0);
+                
+                if (aColorLoc !== -1) {
+                    gl.enableVertexAttribArray(aColorLoc);
+                    gl.vertexAttribPointer(aColorLoc, 3, gl.FLOAT, false, 28, 16);
+                }
+
+                gl.drawArrays(gl.POINTS, 0, numParticles);
+                gl.disable(gl.BLEND);
+
+                // --- PASS 2: Reconstruct Liquid Surface & Shade Water ---
+                gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+                gl.viewport(0, 0, glCanvas.width, glCanvas.height);
+
+                gl.useProgram(waterProgram);
+                gl.activeTexture(gl.TEXTURE0);
+                gl.bindTexture(gl.TEXTURE_2D, fieldTex);
+                gl.uniform1i(gl.getUniformLocation(waterProgram, 'uFieldTex'), 0);
+                gl.uniform2f(gl.getUniformLocation(waterProgram, 'uResolution'), glCanvas.width, glCanvas.height);
+                gl.uniform1f(gl.getUniformLocation(waterProgram, 'uTime'), simTime);
+
+                gl.bindBuffer(gl.ARRAY_BUFFER, quadVBO);
+                const aPosLoc = gl.getAttribLocation(waterProgram, 'aPos');
+                gl.enableVertexAttribArray(aPosLoc);
+                gl.vertexAttribPointer(aPosLoc, 2, gl.FLOAT, false, 0, 0);
+
+                gl.drawArrays(gl.TRIANGLES, 0, 6);
+            } else {
+                // Raw Nodes Mode (2D Canvas Rendering)
+                glCanvas.style.display = 'none';
+
+                ctx.fillStyle = '#090d16';
+                ctx.fillRect(0, 0, width, height);
+
+                // Subtle technical blueprint grid
+                ctx.strokeStyle = 'rgba(30, 41, 59, 0.45)';
+                ctx.lineWidth = 1;
+                const gridStep = 52;
+                ctx.beginPath();
+                for (let x = 0; x < width; x += gridStep) {
+                    ctx.moveTo(x, 0);
+                    ctx.lineTo(x, height);
+                }
+                for (let y = 0; y < height; y += gridStep) {
+                    ctx.moveTo(0, y);
+                    ctx.lineTo(width, y);
+                }
+                ctx.stroke();
+
+                // Optional Mesh Neighbor Links Visualization
+                if (config.vizMode === 'links') {
+                    ctx.strokeStyle = 'rgba(56, 189, 248, 0.16)';
+                    ctx.lineWidth = 1;
+                    ctx.beginPath();
+                    const linkDistSq = (H * 0.85) * (H * 0.85);
+
+                    for (let i = 0; i < numParticles; i++) {
+                        const px = posX[i];
+                        const py = posY[i];
+                        const cx = (px / H) | 0;
+                        const cy = (py / H) | 0;
+
+                        for (let oy = 0; oy <= 1; oy++) {
+                            const ny = cy + oy;
+                            if (ny >= gridRows) continue;
+                            const rowOffset = ny * gridCols;
+                            for (let ox = -1; ox <= 1; ox++) {
+                                const nx = cx + ox;
+                                if (nx < 0 || nx >= gridCols) continue;
+                                let j = cellHead[rowOffset + nx];
+                                while (j !== -1) {
+                                    if (j > i) {
+                                        const dx = posX[j] - px;
+                                        const dy = posY[j] - py;
+                                        if (dx * dx + dy * dy < linkDistSq) {
+                                            ctx.moveTo(px, py);
+                                            ctx.lineTo(posX[j], posY[j]);
+                                        }
+                                    }
+                                    j = particleNext[j];
+                                }
+                            }
+                        }
+                    }
+                    ctx.stroke();
+                }
+
+                // Draw Fluid Nodes
+                for (let i = 0; i < numParticles; i++) {
+                    let fillStyle = '#38bdf8';
+
+                    if (config.vizMode === 'velocity' || config.vizMode === 'links') {
+                        const speed = Math.sqrt(velX[i] * velX[i] + velY[i] * velY[i]);
+                        const t = Math.min(speed / 650, 1);
+                        const r = Math.round(14 + t * 210);
+                        const g = Math.round(116 + t * 135);
+                        const b = Math.round(233 + t * 22);
+                        fillStyle = `rgb(${r},${g},${b})`;
+                    } else if (config.vizMode === 'pressure') {
+                        const t = Math.min(Math.max(density[i] / (config.restDensity * 2.2), 0), 1);
+                        const r = Math.round(20 + t * 225);
+                        const g = Math.round(184 * (1 - t * 0.75));
+                        const b = Math.round(166 + t * 89);
+                        fillStyle = `rgb(${r},${g},${b})`;
+                    } else if (config.vizMode === 'fluidType') {
+                        const t = nodeType[i];
+                        if (t === 0) fillStyle = '#38bdf8';      // Water
+                        else if (t === 1) fillStyle = '#facc15'; // Oil
+                        else if (t === 2) fillStyle = '#4ade80'; // Acid
+                        else if (t === 3) fillStyle = '#bae6fd'; // Ice
+                        else fillStyle = '#f1f5f9';              // Steam
+                    }
+
+                    ctx.fillStyle = fillStyle;
+                    ctx.beginPath();
+                    ctx.arc(posX[i], posY[i], NODE_RADIUS, 0, Math.PI * 2);
+                    ctx.fill();
+                }
+            }
+
+            // Render Drains (Vortex Sinks)
+            for (let d of drains) {
+                ctx.save();
+                ctx.translate(d.x, d.y);
+                const pulse = (simTime * 2) % 1;
+                ctx.beginPath();
+                ctx.arc(0, 0, d.r * (1.25 - pulse * 0.7), 0, Math.PI * 2);
+                ctx.strokeStyle = `rgba(192, 132, 252, ${0.45 * (1 - pulse)})`;
+                ctx.lineWidth = 2;
+                ctx.stroke();
+
+                ctx.beginPath();
+                ctx.arc(0, 0, d.r, 0, Math.PI * 2);
+                ctx.fillStyle = '#090d16';
+                ctx.fill();
+                ctx.lineWidth = 3;
+                ctx.strokeStyle = '#a855f7';
+                ctx.stroke();
+
+                // Drain grate bars
+                ctx.strokeStyle = '#475569';
+                ctx.lineWidth = 2;
+                ctx.beginPath();
+                ctx.moveTo(-d.r * 0.55, 0); ctx.lineTo(d.r * 0.55, 0);
+                ctx.moveTo(0, -d.r * 0.55); ctx.lineTo(0, d.r * 0.55);
+                ctx.stroke();
+                ctx.restore();
+            }
+
+            // Render Faucets (Continuous Fluid Emitters)
+            for (let f of faucets) {
+                ctx.save();
+                ctx.translate(f.x, f.y);
+                const phaseColor = f.type === 0 ? '#38bdf8' : (f.type === 1 ? '#facc15' : '#4ade80');
+                // Pipe body
+                ctx.fillStyle = '#334155';
+                ctx.strokeStyle = '#94a3b8';
+                ctx.lineWidth = 2;
+                ctx.beginPath();
+                ctx.roundRect(-12, -16, 24, 26, 5);
+                ctx.fill();
+                ctx.stroke();
+                // Nozzle lip
+                ctx.fillStyle = '#1e293b';
+                ctx.fillRect(-15, 6, 30, 6);
+                // Fluid phase indicator light
+                ctx.fillStyle = phaseColor;
+                ctx.beginPath();
+                ctx.arc(0, -4, 4.5, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.restore();
+            }
+
+            // Render Multi-Shape Buoyant Rigid Bodies
+            for (let body of rigidBodies) {
+                ctx.save();
+                ctx.translate(body.x, body.y);
+                ctx.rotate(body.angle);
+
+                if (body.shape === 'circle') {
+                    ctx.beginPath();
+                    ctx.arc(0, 0, body.r, 0, Math.PI * 2);
+                    const grad = ctx.createRadialGradient(
+                        -body.r * 0.3, -body.r * 0.3, body.r * 0.1,
+                        0, 0, body.r
+                    );
+                    if (body.kind === 'steel') {
+                        grad.addColorStop(0, '#cbd5e1');
+                        grad.addColorStop(0.5, '#64748b');
+                        grad.addColorStop(1, '#1e293b');
+                        ctx.strokeStyle = '#0f172a';
+                    } else {
+                        grad.addColorStop(0, '#fde68a');
+                        grad.addColorStop(0.5, '#f59e0b');
+                        grad.addColorStop(1, '#b45309');
+                        ctx.strokeStyle = '#78350f';
+                    }
+                    ctx.fillStyle = grad;
+                    ctx.fill();
+                    ctx.lineWidth = 2.5;
+                    ctx.stroke();
+                } else {
+                    // Wooden Crate or Buoyant Plank
+                    const w = body.halfW * 2;
+                    const h = body.halfH * 2;
+                    ctx.fillStyle = body.kind === 'crate' ? '#b45309' : '#ca8a04';
+                    ctx.strokeStyle = '#451a03';
+                    ctx.lineWidth = 2.5;
+                    ctx.beginPath();
+                    ctx.roundRect(-body.halfW, -body.halfH, w, h, 4);
+                    ctx.fill();
+                    ctx.stroke();
+
+                    // Inner wood framing details
+                    ctx.strokeStyle = 'rgba(254, 243, 199, 0.35)';
+                    ctx.lineWidth = 1.5;
+                    if (body.kind === 'crate') {
+                        ctx.strokeRect(-body.halfW + 5, -body.halfH + 5, w - 10, h - 10);
+                        ctx.beginPath();
+                        ctx.moveTo(-body.halfW + 5, -body.halfH + 5);
+                        ctx.lineTo(body.halfW - 5, body.halfH - 5);
+                        ctx.stroke();
+                    } else {
+                        ctx.beginPath();
+                        ctx.moveTo(-body.halfW + 6, 0);
+                        ctx.lineTo(body.halfW - 6, 0);
+                        ctx.stroke();
+                    }
+                }
+
+                // Glowing selection outline when dragged
+                if (draggedBody === body) {
+                    ctx.strokeStyle = 'rgba(56, 189, 248, 0.85)';
+                    ctx.lineWidth = 2;
+                    ctx.setLineDash([5, 4]);
+                    if (body.shape === 'circle') {
+                        ctx.beginPath();
+                        ctx.arc(0, 0, body.r + 7, 0, Math.PI * 2);
+                        ctx.stroke();
+                    } else {
+                        ctx.strokeRect(-body.halfW - 6, -body.halfH - 6, body.halfW * 2 + 12, body.halfH * 2 + 12);
+                    }
+                }
+                ctx.restore();
+            }
+            
+            // Draw Custom Painted Walls (with Acid corrosion wear visuals)
+            ctx.save();
+            ctx.lineCap = 'round';
+            for (let w of walls) {
+                const hpRatio = Math.max(0.15, w.hp / w.maxHp);
+                ctx.strokeStyle = hpRatio < 0.75 ? '#14532d' : '#1e293b';
+                ctx.lineWidth = 10 * hpRatio;
+                ctx.beginPath(); ctx.moveTo(w.x1, w.y1); ctx.lineTo(w.x2, w.y2); ctx.stroke();
+                
+                ctx.strokeStyle = hpRatio < 0.75 ? '#4ade80' : '#94a3b8';
+                ctx.lineWidth = 6 * hpRatio;
+                ctx.beginPath(); ctx.moveTo(w.x1, w.y1); ctx.lineTo(w.x2, w.y2); ctx.stroke();
+            }
+            
+            // Wall Drawing Preview
+            if (isDrawingWall) {
+                ctx.strokeStyle = 'rgba(148, 163, 184, 0.6)';
+                ctx.lineWidth = 6;
+                ctx.beginPath();
+                ctx.moveTo(drawStartX, drawStartY);
+                ctx.lineTo(pointer.x, pointer.y);
+                ctx.stroke();
+            }
+            ctx.restore();
+
+            // Draw Interactive Cursor Force / Thermal Field Ring
+            if (pointer.x > 0 && pointer.y > 0 && !draggedBody && config.tool !== 'drawWall' && config.tool !== 'placeFaucet' && config.tool !== 'placeDrain') {
+                ctx.save();
+                ctx.beginPath();
+                const r = config.tool === 'spawn' ? 24 : pointer.radius;
+                ctx.arc(pointer.x, pointer.y, r, 0, Math.PI * 2);
+
+                if (config.tool === 'repel') {
+                    ctx.strokeStyle = pointer.isDown ? 'rgba(56, 189, 248, 0.7)' : 'rgba(56, 189, 248, 0.25)';
+                    ctx.fillStyle = pointer.isDown ? 'rgba(56, 189, 248, 0.08)' : 'transparent';
+                } else if (config.tool === 'attract') {
+                    ctx.strokeStyle = pointer.isDown ? 'rgba(168, 85, 247, 0.75)' : 'rgba(168, 85, 247, 0.25)';
+                    ctx.fillStyle = pointer.isDown ? 'rgba(168, 85, 247, 0.08)' : 'transparent';
+                } else if (config.tool === 'heat') {
+                    ctx.strokeStyle = pointer.isDown ? 'rgba(249, 115, 22, 0.85)' : 'rgba(249, 115, 22, 0.35)';
+                    ctx.fillStyle = pointer.isDown ? 'rgba(249, 115, 22, 0.14)' : 'transparent';
+                } else if (config.tool === 'freeze') {
+                    ctx.strokeStyle = pointer.isDown ? 'rgba(165, 243, 252, 0.85)' : 'rgba(165, 243, 252, 0.35)';
+                    ctx.fillStyle = pointer.isDown ? 'rgba(165, 243, 252, 0.14)' : 'transparent';
+                } else {
+                    ctx.strokeStyle = pointer.isDown ? 'rgba(52, 211, 153, 0.8)' : 'rgba(52, 211, 153, 0.3)';
+                    ctx.fillStyle = pointer.isDown ? 'rgba(52, 211, 153, 0.1)' : 'transparent';
+                }
+
+                ctx.lineWidth = 1.5;
+                ctx.setLineDash([6, 4]);
+                ctx.fill();
+                ctx.stroke();
+                ctx.restore();
+            }
+            
+            // Draw Airborne Spray Particles Top-Most
+            for(let i=0; i<sprayCount; i++) {
+                const t = sprayType[i];
+                if (t === 0) ctx.fillStyle = `rgba(165, 243, 252, ${sprayLife[i]*1.5})`; // cyan
+                else if (t === 1) ctx.fillStyle = `rgba(253, 224, 71, ${sprayLife[i]*1.5})`; // gold
+                else ctx.fillStyle = `rgba(134, 239, 172, ${sprayLife[i]*1.5})`; // green
+                
+                ctx.beginPath();
+                ctx.arc(sprayX[i], sprayY[i], 1.0 + sprayLife[i]*1.2, 0, Math.PI*2);
+                ctx.fill();
+            }
+        }
+
+        /**
+         * Main Animation Loop
+         */
+        function loop(now) {
+            const rawDt = (now - lastTime) / 1000;
+            lastTime = now;
+
+            // Update FPS counter smoothly
+            if (rawDt > 0) {
+                const currentFps = 1 / rawDt;
+                fpsSmooth = fpsSmooth * 0.92 + currentFps * 0.08;
+                document.getElementById('statFps').textContent = Math.round(fpsSmooth);
+            }
+            
+            // Spray Particle Update
+            const dtRaw = Math.min(rawDt, 0.033);
+            let newSprayCount = 0;
+            for (let i = 0; i < sprayCount; i++) {
+                sprayLife[i] -= dtRaw;
+                if (sprayLife[i] > 0) {
+                    sprayVY[i] += tiltGravY * config.gravity * dtRaw;
+                    sprayVX[i] += tiltGravX * config.gravity * dtRaw;
+                    sprayX[i] += sprayVX[i] * dtRaw;
+                    sprayY[i] += sprayVY[i] * dtRaw;
+                    
+                    const pad = NODE_RADIUS;
+                    if(sprayY[i] < height - pad && sprayX[i] > pad && sprayX[i] < width - pad) {
+                        sprayX[newSprayCount] = sprayX[i];
+                        sprayY[newSprayCount] = sprayY[i];
+                        sprayVX[newSprayCount] = sprayVX[i];
+                        sprayVY[newSprayCount] = sprayVY[i];
+                        sprayLife[newSprayCount] = sprayLife[i];
+                        sprayType[newSprayCount] = sprayType[i];
+                        newSprayCount++;
+                    }
+                }
+            }
+            sprayCount = newSprayCount;
+
+            // Continuous Faucet Emission
+            for (let f of faucets) {
+                f.timer += dtRaw;
+                if (f.timer >= 0.045) {
+                    f.timer = 0;
+                    addNode(
+                        f.x + (Math.random() - 0.5) * 10,
+                        f.y + 16,
+                        (Math.random() - 0.5) * 35,
+                        170,
+                        f.type
+                    );
+                }
+            }
+
+            // Spawn new nodes continuously when using the 'Pour Nodes' tool
+            if (pointer.isDown && config.tool === 'spawn') {
+                for (let k = 0; k < 4; k++) {
+                    const angle = Math.random() * Math.PI * 2;
+                    const dist = Math.random() * 14;
+                    addNode(
+                        pointer.x + Math.cos(angle) * dist,
+                        pointer.y + Math.sin(angle) * dist,
+                        (Math.random() - 0.5) * 60,
+                        80,
+                        currentSpawnType
+                    );
+                }
+            }
+            document.getElementById('statNodes').textContent = numParticles;
+
+            // Clamp delta time to prevent instability if tab was inactive
+            const dt = Math.min(rawDt, 0.025);
+            simTime += dt;
+            const subDt = dt / SUBSTEPS;
+
+            for (let s = 0; s < SUBSTEPS; s++) {
+                stepPhysics(subDt);
+            }
+
+            // Decay pointer velocity
+            pointer.vx *= 0.8;
+            pointer.vy *= 0.8;
+
+            render();
+            requestAnimationFrame(loop);
+        }
+
+        // ============================================================================
+        // UI & INPUT EVENT HANDLERS
+        // ============================================================================
+
+        function updatePointerPos(clientX, clientY) {
+            const rect = glCanvas.style.display === 'none'
+                ? canvas.getBoundingClientRect()
+                : glCanvas.getBoundingClientRect();
+            const nx = clientX - rect.left;
+            const ny = clientY - rect.top;
+            if (pointer.x > 0) {
+                pointer.vx = (nx - pointer.x) * 20;
+                pointer.vy = (ny - pointer.y) * 20;
+            }
+            pointer.x = nx;
+            pointer.y = ny;
+        }
+
+        function handlePointerDown(e) {
+            updatePointerPos(e.clientX, e.clientY);
+
+            // Check if user grabbed any rigid body first
+            for (let i = rigidBodies.length - 1; i >= 0; i--) {
+                const body = rigidBodies[i];
+                if (body.shape === 'circle') {
+                    const dx = pointer.x - body.x;
+                    const dy = pointer.y - body.y;
+                    if (dx * dx + dy * dy <= (body.r + 6) * (body.r + 6)) {
+                        draggedBody = body;
+                        return;
+                    }
+                } else {
+                    const cosA = Math.cos(-body.angle);
+                    const sinA = Math.sin(-body.angle);
+                    const relX = pointer.x - body.x;
+                    const relY = pointer.y - body.y;
+                    const lx = relX * cosA - relY * sinA;
+                    const ly = relX * sinA + relY * cosA;
+                    if (Math.abs(lx) <= body.halfW + 6 && Math.abs(ly) <= body.halfH + 6) {
+                        draggedBody = body;
+                        return;
+                    }
+                }
+            }
+
+            if (config.tool === 'placeFaucet') {
+                // Clicking an existing faucet cycles its fluid type; otherwise places a new faucet
+                for (let f of faucets) {
+                    if (Math.hypot(pointer.x - f.x, pointer.y - f.y) < 22) {
+                        f.type = (f.type + 1) % 3;
+                        return;
+                    }
+                }
+                faucets.push({ x: pointer.x, y: pointer.y, type: currentSpawnType, timer: 0 });
+                return;
+            }
+
+            if (config.tool === 'placeDrain') {
+                // Clicking an existing drain removes it; otherwise places a new drain
+                for (let i = 0; i < drains.length; i++) {
+                    if (Math.hypot(pointer.x - drains[i].x, pointer.y - drains[i].y) < 26) {
+                        drains.splice(i, 1);
+                        return;
+                    }
+                }
+                drains.push({ x: pointer.x, y: pointer.y, r: 22 });
+                return;
+            }
+            
+            if (config.tool === 'drawWall') {
+                isDrawingWall = true;
+                drawStartX = pointer.x;
+                drawStartY = pointer.y;
+                pointer.isDown = false;
+                return;
+            }
+
+            pointer.isDown = true;
+            pointer.vx = 0;
+            pointer.vy = 0;
+        }
+
+        glCanvas.addEventListener('pointerdown', handlePointerDown);
+        canvas.addEventListener('pointerdown', handlePointerDown);
+
+        window.addEventListener('pointermove', (e) => {
+            updatePointerPos(e.clientX, e.clientY);
+        });
+
+        window.addEventListener('pointerup', () => {
+            if (isDrawingWall) {
+                const dx = pointer.x - drawStartX;
+                const dy = pointer.y - drawStartY;
+                const dist = Math.hypot(dx, dy);
+                if (dist > 10) {
+                    // Subdivide drawn walls into ~24px segments so Acid can eat tunnels through them
+                    const segs = Math.max(1, Math.round(dist / 24));
+                    for (let s = 0; s < segs; s++) {
+                        const t0 = s / segs;
+                        const t1 = (s + 1) / segs;
+                        walls.push({
+                            x1: drawStartX + dx * t0,
+                            y1: drawStartY + dy * t0,
+                            x2: drawStartX + dx * t1,
+                            y2: drawStartY + dy * t1,
+                            hp: 100,
+                            maxHp: 100
+                        });
+                    }
+                }
+                isDrawingWall = false;
+            }
+            pointer.isDown = false;
+            draggedBody = null;
+        });
+
+        // Toggle Shader vs Raw Nodes Render Mode
+        const modeShaderBtn = document.getElementById('modeShaderBtn');
+        const modeNodesBtn = document.getElementById('modeNodesBtn');
+        const phaseBadge = document.getElementById('phaseBadge');
+
+        function setRenderMode(mode) {
+            config.renderMode = mode;
+            if (mode === 'shader') {
+                modeShaderBtn.className = 'px-3 py-1.5 rounded-lg text-xs font-semibold bg-sky-500 text-slate-950 shadow-md transition';
+                modeNodesBtn.className = 'px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-300 hover:text-white transition';
+                phaseBadge.textContent = 'Phase 2: Water Shader';
+                canvas.classList.add('pointer-events-none');
+            } else {
+                modeNodesBtn.className = 'px-3 py-1.5 rounded-lg text-xs font-semibold bg-sky-500 text-slate-950 shadow-md transition';
+                modeShaderBtn.className = 'px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-300 hover:text-white transition';
+                phaseBadge.textContent = 'Phase 1: Raw Nodes';
+                canvas.classList.remove('pointer-events-none');
+            }
+        }
+
+        modeShaderBtn.addEventListener('click', () => setRenderMode('shader'));
+        modeNodesBtn.addEventListener('click', () => setRenderMode('nodes'));
+
+        // Toggle Solver Control Panel
+        const controlPanel = document.getElementById('controlPanel');
+        document.getElementById('togglePanelBtn').addEventListener('click', () => {
+            controlPanel.classList.toggle('hidden');
+        });
+
+        // Hide/Show Entire UI
+        let uiVisible = true;
+        const toggleUIBtn = document.getElementById('toggleUIBtn');
+        const uiVisibleIcon = document.getElementById('uiVisibleIcon');
+        const uiHiddenIcon = document.getElementById('uiHiddenIcon');
+        const hideableElements = document.querySelectorAll('.hideable-ui');
+        const bottomUI = document.getElementById('bottomUI');
+
+        toggleUIBtn.addEventListener('click', () => {
+            uiVisible = !uiVisible;
+            if (uiVisible) {
+                uiVisibleIcon.classList.remove('hidden');
+                uiHiddenIcon.classList.add('hidden');
+                hideableElements.forEach(el => el.classList.remove('opacity-0', 'pointer-events-none'));
+                bottomUI.classList.remove('opacity-0', 'pointer-events-none');
+                controlPanel.classList.remove('opacity-0', 'pointer-events-none');
+            } else {
+                uiVisibleIcon.classList.add('hidden');
+                uiHiddenIcon.classList.remove('hidden');
+                hideableElements.forEach(el => el.classList.add('opacity-0', 'pointer-events-none'));
+                bottomUI.classList.add('opacity-0', 'pointer-events-none');
+                controlPanel.classList.add('opacity-0', 'pointer-events-none');
+            }
+        });
+
+        // Parameter Sliders Binding
+        function bindSlider(id, valId, configKey, decimals = 0) {
+            const slider = document.getElementById(id);
+            const label = document.getElementById(valId);
+            slider.addEventListener('input', () => {
+                const val = parseFloat(slider.value);
+                config[configKey] = val;
+                label.textContent = val.toFixed(decimals);
+            });
+        }
+
+        bindSlider('paramGravity', 'valGravity', 'gravity', 0);
+        bindSlider('paramDensity', 'valDensity', 'restDensity', 2);
+        bindSlider('paramPressure', 'valPressure', 'stiffness', 0);
+        bindSlider('paramViscosity', 'valViscosity', 'viscosity', 2);
+        bindSlider('paramBlend', 'valBlend', 'blendRadius', 0);
+
+        // Reset Parameters to Defaults
+        document.getElementById('resetParamsBtn').addEventListener('click', () => {
+            config.gravity = 980;
+            config.restDensity = 1.20;
+            config.stiffness = 450;
+            config.viscosity = 0.12;
+            config.blendRadius = 34;
+
+            document.getElementById('paramGravity').value = 980;
+            document.getElementById('valGravity').textContent = '980';
+            document.getElementById('paramDensity').value = 1.20;
+            document.getElementById('valDensity').textContent = '1.20';
+            document.getElementById('paramPressure').value = 450;
+            document.getElementById('valPressure').textContent = '450';
+            document.getElementById('paramViscosity').value = 0.12;
+            document.getElementById('valViscosity').textContent = '0.12';
+            document.getElementById('paramBlend').value = 34;
+            document.getElementById('valBlend').textContent = '34';
+        });
+
+        // Tool Mode Buttons & Fluid Typing
+        document.querySelectorAll('.tool-btn').forEach(btn => {
+            btn.addEventListener('click', () => {
+                document.querySelectorAll('.tool-btn').forEach(b => {
+                    b.classList.remove('active', 'bg-sky-500', 'text-slate-950', 'shadow-lg', 'shadow-sky-500/25', 'bg-cyan-500/20', 'bg-yellow-500/20', 'bg-green-500/20', 'bg-orange-500/25', 'bg-indigo-500/25', 'bg-teal-500/25', 'bg-purple-500/25', 'border-cyan-500', 'border-yellow-500', 'border-green-500', 'border-orange-400', 'border-indigo-400', 'border-teal-400', 'border-purple-400');
+                });
+                
+                config.tool = btn.dataset.tool;
+                if (btn.dataset.tool === 'spawn') {
+                    currentSpawnType = parseInt(btn.dataset.type);
+                    if (currentSpawnType === 0) btn.classList.add('active', 'bg-cyan-500/20', 'border-cyan-500');
+                    else if (currentSpawnType === 1) btn.classList.add('active', 'bg-yellow-500/20', 'border-yellow-500');
+                    else btn.classList.add('active', 'bg-green-500/20', 'border-green-500');
+                } else if (btn.dataset.tool === 'heat') {
+                    btn.classList.add('active', 'bg-orange-500/25', 'border-orange-400');
+                } else if (btn.dataset.tool === 'freeze') {
+                    btn.classList.add('active', 'bg-indigo-500/25', 'border-indigo-400');
+                } else if (btn.dataset.tool === 'placeFaucet') {
+                    btn.classList.add('active', 'bg-teal-500/25', 'border-teal-400');
+                } else if (btn.dataset.tool === 'placeDrain') {
+                    btn.classList.add('active', 'bg-purple-500/25', 'border-purple-400');
+                } else {
+                    btn.classList.add('active', 'bg-sky-500', 'text-slate-950', 'shadow-lg', 'shadow-sky-500/25');
+                }
+            });
+        });
+
+        // Spawn Rigid Body Toys
+        document.querySelectorAll('.toy-btn').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const kind = btn.dataset.spawnToy;
+                const spawnX = width * (0.35 + Math.random() * 0.3);
+                const spawnY = Math.max(110, height * 0.16);
+                rigidBodies.push(createRigidBody(kind, spawnX, spawnY));
+            });
+        });
+
+        // Debug Visualization Mode Buttons
+        document.querySelectorAll('.viz-btn').forEach(btn => {
+            btn.addEventListener('click', () => {
+                document.querySelectorAll('.viz-btn').forEach(b => {
+                    b.classList.remove('active', 'bg-sky-500/20', 'text-sky-300', 'border', 'border-sky-500/30');
+                    b.classList.add('text-slate-400');
+                });
+                btn.classList.add('active', 'bg-sky-500/20', 'text-sky-300', 'border', 'border-sky-500/30');
+                btn.classList.remove('text-slate-400');
+                config.vizMode = btn.dataset.viz;
+            });
+        });
+
+        // Wave Push Impulse
+        document.getElementById('waveBtn').addEventListener('click', () => {
+            for (let i = 0; i < numParticles; i++) {
+                // Push particles on the left side rightward and slightly upward
+                const ratio = 1 - (posX[i] / width);
+                velX[i] += 650 * ratio + 150;
+                velY[i] -= 180 * ratio;
+            }
+        });
+        
+        // Tilt Gravity Support
+        document.getElementById('tiltBtn').addEventListener('click', async () => {
+            const btn = document.getElementById('tiltBtn');
+            if (tiltEnabled) {
+                tiltEnabled = false;
+                tiltGravX = 0; tiltGravY = 1;
+                btn.textContent = 'Enable Tilt';
+                btn.classList.remove('bg-emerald-500/20', 'text-emerald-300', 'border-emerald-500/30');
+                return;
+            }
+            
+            const enableTilt = () => {
+                tiltEnabled = true;
+                window.addEventListener('deviceorientation', (e) => {
+                    if (!tiltEnabled || e.beta === null) return;
+                    tiltGravX = Math.sin(e.gamma * Math.PI / 180);
+                    tiltGravY = Math.sin(e.beta * Math.PI / 180);
+                    
+                    let len = Math.sqrt(tiltGravX*tiltGravX + tiltGravY*tiltGravY);
+                    if(len > 0.001) { tiltGravX /= len; tiltGravY /= len; }
+                    else { tiltGravX = 0; tiltGravY = 1; }
+                });
+                btn.textContent = 'Tilt Active';
+                btn.classList.add('bg-emerald-500/20', 'text-emerald-300', 'border-emerald-500/30');
+            };
+
+            if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
+                try {
+                    const permission = await DeviceOrientationEvent.requestPermission();
+                    if (permission === 'granted') enableTilt();
+                } catch(e) { console.warn(e); enableTilt(); }
+            } else {
+                enableTilt();
+            }
+        });
+        
+        // Clear Drawn Walls
+        document.getElementById('clearWallsBtn').addEventListener('click', () => {
+            walls = [];
+        });
+
+        // Clear Toys & Plumbing Fixtures
+        document.getElementById('clearToysBtn').addEventListener('click', () => {
+            rigidBodies = [];
+            faucets = [];
+            drains = [];
+            draggedBody = null;
+        });
+
+        // Empty Tank
+        document.getElementById('emptyTankBtn').addEventListener('click', () => {
+            numParticles = 0;
+            sprayCount = 0;
+            faucets = [];
+            drains = [];
+            document.getElementById('statNodes').textContent = numParticles;
+        });
+
+        // Reset Tank
+        document.getElementById('resetSimBtn').addEventListener('click', () => {
+            faucets = [];
+            drains = [];
+            resetDefaultRigidBodies();
+            initFluidDam();
+        });
+
+        window.addEventListener('resize', resizeCanvas);
+
+        // Start Simulation
+        window.onload = function () {
+            initWebGLShaders();
+            resizeCanvas();
+            initFluidDam();
+            requestAnimationFrame(loop);
+        };
+    </script>
+</body>
+</html>
